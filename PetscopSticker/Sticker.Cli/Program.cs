@@ -10,6 +10,7 @@ string videoPath = Path.Combine(repoRoot, "Episodes", "Petscop 9.mp4");
 string outDir = Path.Combine(repoRoot, "PetscopSticker", "out");
 string? wordlistPath = null;
 bool useScene3D = false;
+bool useNnTexel = false;
 
 int positional = 0;
 for (int i = 0; i < args.Length; i++)
@@ -21,6 +22,10 @@ for (int i = 0; i < args.Length; i++)
     else if (args[i] == "--3d")
     {
         useScene3D = true;
+    }
+    else if (args[i] == "--nn-texel")
+    {
+        useNnTexel = true;
     }
     else if (!args[i].StartsWith("--"))
     {
@@ -126,6 +131,28 @@ float[] orthoCr = ortho.RectifyPlane(drizResult.Cr);
 Console.WriteLine($"OrthoRectifier estimated ribbon slopeV={ortho.SlopeV:F4} ({MathF.Atan(ortho.SlopeV) * 180 / MathF.PI:F2} deg), text slopeH={ortho.SlopeH:F4} ({MathF.Atan(ortho.SlopeH) * 180 / MathF.PI:F2} deg)");
 YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "ortho_map_sr_Y.png"), ortho.Width, ortho.Height, orthoY);
 YuvColorizer.SaveStretchedRgb(Path.Combine(outDir, "ortho_map_sr_rgb.png"), ortho.Width, ortho.Height, orthoY, orthoCb, orthoCr);
+
+if (useNnTexel)
+{
+    Console.WriteLine("Sweeping discrete nearest-neighbor texel lattices via held-out CV...");
+    var nnSolver = new NearestNeighborTexelSolver(solver);
+    TexelReconstructionResult nnRes = nnSolver.SweepAndSolve(weighted, template, rectifier, ortho);
+    var cfg = nnRes.Config;
+    Console.WriteLine($"  Best discrete NN lattice: texGrid={cfg.TexWidth}x{cfg.TexHeight}, ovalTex~={cfg.OvalTexWidth}x{cfg.OvalTexHeight}, pitch=({cfg.PitchX:F2},{cfg.PitchY:F2}), phase=({cfg.PhaseX:F2},{cfg.PhaseY:F2})");
+    Console.WriteLine($"  Train RMSE={nnRes.TrainRmse:F5}, HeldOut RMSE={nnRes.HeldOutRmse:F5}, HeldOut NCC={nnRes.HeldOutNcc:F4}");
+    Console.WriteLine("  Top coarse candidates (held-out RMSE):");
+    foreach (var cand in nnRes.TopCandidates.Take(8))
+    {
+        Console.WriteLine($"    pitch={cand.Config.PitchX,5:F2} (oval~{cand.Config.OvalTexWidth,2}x{cand.Config.OvalTexHeight,2}) phase=({cand.Config.PhaseX:F2},{cand.Config.PhaseY:F2}) -> RMSE={cand.HeldOutRmse:F5}, NCC={cand.HeldOutNcc:F4}");
+    }
+
+    YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "nn_texel_Y.png"), cfg.TexWidth, cfg.TexHeight, nnRes.TexelY);
+    YuvColorizer.SaveStretchedRgb(Path.Combine(outDir, "nn_texel_rgb.png"), cfg.TexWidth, cfg.TexHeight, nnRes.TexelY, nnRes.TexelCb, nnRes.TexelCr);
+    YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "nn_ortho_4x_Y.png"), ortho.Width, ortho.Height, nnRes.Ortho4xY);
+    YuvColorizer.SaveStretchedRgb(Path.Combine(outDir, "nn_ortho_4x_rgb.png"), ortho.Width, ortho.Height, nnRes.Ortho4xY, nnRes.Ortho4xCb, nnRes.Ortho4xCr);
+
+    orthoY = nnRes.Ortho4xY;
+}
 
 IReadOnlyList<string> candidates = CandidateGenerator.Generate(wordlistPath);
 Console.WriteLine($"Running PetscopWide forward-model search over {candidates.Count} width-filtered candidates...");

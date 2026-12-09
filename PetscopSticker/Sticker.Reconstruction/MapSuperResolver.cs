@@ -230,6 +230,51 @@ public sealed class MapSuperResolver
     }
 
     /// <summary>
+    /// Applies B_H264 * U_3xNN * B_h to a native-resolution 240p ROI buffer.
+    /// </summary>
+    public void ApplySensorBlur(float[] nat, int roiW, int natH, int roiH, float[] predOut)
+    {
+        float[] horiz = new float[roiW * natH];
+        ConvolveHorizontal(nat, roiW, natH, _kHoriz, _radH, horiz);
+
+        float[] up = new float[roiW * roiH];
+        for (int ny = 0; ny < natH; ny++)
+        {
+            int srcOff = ny * roiW;
+            for (int r = 0; r < CalibratedConstants.ScaleFactor; r++)
+            {
+                Array.Copy(horiz, srcOff, up, (ny * CalibratedConstants.ScaleFactor + r) * roiW, roiW);
+            }
+        }
+
+        Array.Clear(predOut);
+        ConvolveVertical(up, roiW, roiH, _kVert, _radV, predOut);
+    }
+
+    /// <summary>
+    /// Applies the exact transpose (B_H264 * U_3xNN * B_h)^T to a video-space ROI residual/gradient buffer.
+    /// </summary>
+    public void ApplySensorBlurAdjoint(float[] dPred, int roiW, int natH, int roiH, float[] dNatOut)
+    {
+        float[] dUp = new float[roiW * roiH];
+        ConvolveVerticalAdjoint(dPred, roiW, roiH, _kVert, _radV, dUp);
+
+        float[] dHoriz = new float[roiW * natH];
+        for (int ny = 0; ny < natH; ny++)
+        {
+            int dstOff = ny * roiW;
+            for (int r = 0; r < CalibratedConstants.ScaleFactor; r++)
+            {
+                int srcOff = (ny * CalibratedConstants.ScaleFactor + r) * roiW;
+                for (int x = 0; x < roiW; x++) dHoriz[dstOff + x] += dUp[srcOff + x];
+            }
+        }
+
+        Array.Clear(dNatOut);
+        ConvolveHorizontalAdjoint(dHoriz, roiW, natH, _kHoriz, _radH, dNatOut);
+    }
+
+    /// <summary>
     /// Runs the forward operator B_H264 * U_3xNN * B_h * Sample_240p(H_t * R^-1 * X).
     /// </summary>
     public float[] ForwardSimulateRoi(float[] hrX, int hrW, int hrH, FrameOperatorCache c)
@@ -244,24 +289,8 @@ public sealed class MapSuperResolver
             }
         }
 
-        // 2. B_h (horizontal kernel)
-        float[] horiz = new float[c.RoiW * c.NatH];
-        ConvolveHorizontal(nat, c.RoiW, c.NatH, _kHoriz, _radH, horiz);
-
-        // 3. U_3xNN (3x vertical nearest-neighbor replication)
-        float[] up = new float[c.RoiW * c.RoiH];
-        for (int ny = 0; ny < c.NatH; ny++)
-        {
-            int srcOff = ny * c.RoiW;
-            for (int r = 0; r < CalibratedConstants.ScaleFactor; r++)
-            {
-                Array.Copy(horiz, srcOff, up, (ny * CalibratedConstants.ScaleFactor + r) * c.RoiW, c.RoiW);
-            }
-        }
-
-        // 4. B_H264 (minor vertical bleed)
         float[] pred = new float[c.RoiW * c.RoiH];
-        ConvolveVertical(up, c.RoiW, c.RoiH, _kVert, _radV, pred);
+        ApplySensorBlur(nat, c.RoiW, c.NatH, c.RoiH, pred);
         return pred;
     }
 
@@ -287,25 +316,9 @@ public sealed class MapSuperResolver
             dPred[i] = c.Weight * d;
         }
 
-        // 2. Adjoint of B_H264 (vertical symmetric convolution with zero-clamped boundary? Wait: match ConvolveVertical edge clamping!)
-        float[] dUp = new float[c.RoiW * c.RoiH];
-        ConvolveVerticalAdjoint(dPred, c.RoiW, c.RoiH, _kVert, _radV, dUp);
-
-        // 3. Adjoint of U_3xNN (sum 3 rows back into natH)
-        float[] dHoriz = new float[c.RoiW * c.NatH];
-        for (int ny = 0; ny < c.NatH; ny++)
-        {
-            int dstOff = ny * c.RoiW;
-            for (int r = 0; r < CalibratedConstants.ScaleFactor; r++)
-            {
-                int srcOff = (ny * CalibratedConstants.ScaleFactor + r) * c.RoiW;
-                for (int x = 0; x < c.RoiW; x++) dHoriz[dstOff + x] += dUp[srcOff + x];
-            }
-        }
-
-        // 4. Adjoint of B_h (horizontal convolution adjoint)
+        // 2-4. Adjoint of B_H264 * U_3xNN * B_h
         float[] dNat = new float[c.RoiW * c.NatH];
-        ConvolveHorizontalAdjoint(dHoriz, c.RoiW, c.NatH, _kHoriz, _radH, dNat);
+        ApplySensorBlurAdjoint(dPred, c.RoiW, c.NatH, c.RoiH, dNat);
 
         // 5. Adjoint of Sample_240p (bilinear scatter back to hrX)
         for (int i = 0; i < dNat.Length; i++)
