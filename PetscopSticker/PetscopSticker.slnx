@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="Sticker.Cli/Sticker.Cli.csproj" />
+  <Project Path="Sticker.Core/Sticker.Core.csproj" />
+  <Project Path="Sticker.Geometry/Sticker.Geometry.csproj" />
+  <Project Path="Sticker.Reconstruction/Sticker.Reconstruction.csproj" />
+  <Project Path="Sticker.Tests/Sticker.Tests.csproj" />
+  <Project Path="Sticker.Video/Sticker.Video.csproj" />
+</Solution>

@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sticker.Core\Sticker.Core.csproj" />
+    <ProjectReference Include="..\Sticker.Video\Sticker.Video.csproj" />
+    <ProjectReference Include="..\Sticker.Geometry\Sticker.Geometry.csproj" />
+    <ProjectReference Include="..\Sticker.Reconstruction\Sticker.Reconstruction.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
