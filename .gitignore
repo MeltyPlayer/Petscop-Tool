@@ -29,4 +29,5 @@ hs_err_pid*
 *.user
 *.suo
 PetscopSticker/out/
+PetscopSticker/out_3d/
 

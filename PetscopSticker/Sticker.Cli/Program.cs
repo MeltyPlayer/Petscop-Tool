@@ -1,6 +1,7 @@
 ﻿using Sticker.Core;
 using Sticker.ForwardModel;
 using Sticker.Geometry;
+using Sticker.Geometry.Scene3D;
 using Sticker.Reconstruction;
 using Sticker.Video;
 
@@ -8,20 +9,24 @@ string repoRoot = FindRepoRoot() ?? Environment.CurrentDirectory;
 string videoPath = Path.Combine(repoRoot, "Episodes", "Petscop 9.mp4");
 string outDir = Path.Combine(repoRoot, "PetscopSticker", "out");
 string? wordlistPath = null;
+bool useScene3D = false;
 
+int positional = 0;
 for (int i = 0; i < args.Length; i++)
 {
     if (args[i] == "--wordlist" && i + 1 < args.Length)
     {
         wordlistPath = args[++i];
     }
-    else if (i == 0 && !args[i].StartsWith("--"))
+    else if (args[i] == "--3d")
     {
-        videoPath = args[i];
+        useScene3D = true;
     }
-    else if (i == 1 && !args[i].StartsWith("--"))
+    else if (!args[i].StartsWith("--"))
     {
-        outDir = args[i];
+        if (positional == 0) videoPath = args[i];
+        else if (positional == 1) outDir = args[i];
+        positional++;
     }
 }
 
@@ -68,6 +73,20 @@ foreach (YuvFrame f in allFrames)
 }
 
 Console.WriteLine($"Aligned inliers before deduplication: {aligned.Count} / {allFrames.Count}");
+if (useScene3D)
+{
+    Console.WriteLine("Calibrating 3D pinhole camera & room floor (Option A)...");
+    float appWidthPx = template.OvalRadiusX * 2.0f;
+    float junctionY = Scene3DCalibrator.DetectFloorJunctionY(anchorFrame, anchorX, anchorY);
+    Camera3DModel camModel = Scene3DCalibrator.Calibrate(anchorFrame, anchorX, anchorY, appWidthPx, aligned);
+    Console.WriteLine($"  Calibrated Camera3D: fov={camModel.FovDegrees:F2} deg, pitch={camModel.PitchDegrees:F2} deg, zFloor={camModel.ZFloor:F3} (junctionY={junctionY:F1})");
+
+    var sceneTracker = new Scene3DTracker(camModel, anchorFrame, anchorX, anchorY, appWidthPx, junctionY);
+    Scene3DResult sceneRes = sceneTracker.TrackSequence(allFrames, template, aligned, appWidthPx);
+    Console.WriteLine($"  Scene3D tracked {sceneRes.AlignedFrames.Count} / {sceneRes.TotalFrames} frames (recovered {sceneRes.RecoveredGapFrames} occluded/gap frames, meanFloorNCC={sceneRes.MeanFloorNcc:F4})");
+    aligned = sceneRes.AlignedFrames.ToList();
+}
+
 IReadOnlyList<AlignedFrame> weighted = FrameDeduplicatorAndWeighter.DeduplicateAndWeight(aligned);
 Console.WriteLine($"Frames after static deduplication: {weighted.Count}");
 
