@@ -11,6 +11,7 @@ string outDir = Path.Combine(repoRoot, "PetscopSticker", "out");
 string? wordlistPath = null;
 bool useScene3D = false;
 bool useNnTexel = false;
+bool useCrispOval = false;
 float supersample = 4.0f;
 float sigmaH = CalibratedConstants.HorizontalPsfSigma;
 float sigmaV = CalibratedConstants.VerticalBleedSigma;
@@ -31,6 +32,10 @@ for (int i = 0; i < args.Length; i++)
     else if (args[i] == "--nn-texel")
     {
         useNnTexel = true;
+    }
+    else if (args[i] == "--crisp-oval")
+    {
+        useCrispOval = true;
     }
     else if (args[i] == "--supersample" && i + 1 < args.Length &&
              float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float ss))
@@ -140,9 +145,33 @@ var drizzle = new DrizzleReconstructor();
 Console.WriteLine($"Running Drizzle on rectified {rectifier.HrWidth}x{rectifier.HrHeight} grid...");
 ReconstructionResult drizResult = drizzle.Reconstruct(weighted, template, rectifier, out float[] avgPullY);
 
-Console.WriteLine($"Running physically ordered sensor-space MAP-SR (Adam, {mapIters} iterations, sigmaH={sigmaH:F2}, sigmaV={sigmaV:F2}, tv={tvLambda:F4})...");
 var solver = new MapSuperResolver(sigmaH, sigmaV);
-float[] mapSrY = solver.Solve(weighted, template, rectifier, avgPullY, iterations: mapIters, tvLambda: tvLambda);
+float[] mapSrY;
+if (useCrispOval)
+{
+    Console.WriteLine($"Running CrispOvalRefiner (bundle-adjusting shifts, PSF, and sharpness reweighting; tv={tvLambda:F4}, iters={mapIters})...");
+    var refiner = new CrispOvalRefiner();
+    CrispOvalResult crispRes = refiner.RefineAndReconstruct(
+        weighted, template, rectifier, avgPullY,
+        initSigmaH: sigmaH, initSigmaV: sigmaV, tvLambda: tvLambda, mapIterations: mapIters, outerCycles: 2);
+    weighted = crispRes.RefinedFrames;
+    sigmaH = crispRes.CalibratedSigmaH;
+    sigmaV = crispRes.CalibratedSigmaV;
+    solver = new MapSuperResolver(sigmaH, sigmaV);
+    drizResult = drizzle.Reconstruct(weighted, template, rectifier, out avgPullY);
+    mapSrY = crispRes.FinalHrY;
+
+    var b = crispRes.BeforeMetrics;
+    var a = crispRes.AfterMetrics;
+    Console.WriteLine($"  CrispOval calibrated PSF: sigmaH={sigmaH:F2}, sigmaV={sigmaV:F2}");
+    Console.WriteLine($"  Oval edge BEFORE -> ringMin={b.RingMinLuma:F4}, contrast={b.RingContrast:F4}, maxSlope={b.EdgeMaxSlopePerVideoPx:F4}, width={b.TransitionWidthVideoPx:F1}px, ringRMSE={b.MeanRingObsRmse:F5}");
+    Console.WriteLine($"  Oval edge AFTER  -> ringMin={a.RingMinLuma:F4}, contrast={a.RingContrast:F4}, maxSlope={a.EdgeMaxSlopePerVideoPx:F4}, width={a.TransitionWidthVideoPx:F1}px, ringRMSE={a.MeanRingObsRmse:F5}");
+}
+else
+{
+    Console.WriteLine($"Running physically ordered sensor-space MAP-SR (Adam, {mapIters} iterations, sigmaH={sigmaH:F2}, sigmaV={sigmaV:F2}, tv={tvLambda:F4})...");
+    mapSrY = solver.Solve(weighted, template, rectifier, avgPullY, iterations: mapIters, tvLambda: tvLambda);
+}
 
 YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "avg_pull_Y.png"), drizResult.Width, drizResult.Height, avgPullY);
 YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "drizzle_Y.png"), drizResult.Width, drizResult.Height, drizResult.DrizzleY);
