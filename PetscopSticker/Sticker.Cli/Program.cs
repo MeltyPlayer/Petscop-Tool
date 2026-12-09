@@ -1,15 +1,29 @@
 ﻿using Sticker.Core;
+using Sticker.ForwardModel;
 using Sticker.Geometry;
 using Sticker.Reconstruction;
 using Sticker.Video;
 
 string repoRoot = FindRepoRoot() ?? Environment.CurrentDirectory;
-string videoPath = args.Length >= 1
-    ? args[0]
-    : Path.Combine(repoRoot, "Episodes", "Petscop 9.mp4");
-string outDir = args.Length >= 2
-    ? args[1]
-    : Path.Combine(repoRoot, "PetscopSticker", "out");
+string videoPath = Path.Combine(repoRoot, "Episodes", "Petscop 9.mp4");
+string outDir = Path.Combine(repoRoot, "PetscopSticker", "out");
+string? wordlistPath = null;
+
+for (int i = 0; i < args.Length; i++)
+{
+    if (args[i] == "--wordlist" && i + 1 < args.Length)
+    {
+        wordlistPath = args[++i];
+    }
+    else if (i == 0 && !args[i].StartsWith("--"))
+    {
+        videoPath = args[i];
+    }
+    else if (i == 1 && !args[i].StartsWith("--"))
+    {
+        outDir = args[i];
+    }
+}
 
 if (!File.Exists(videoPath))
 {
@@ -29,7 +43,6 @@ foreach (TimeWindow win in CalibratedConstants.StickerVisibilityWindows)
     allFrames.AddRange(segFrames);
 }
 
-// Build canonical template from clean close-up frame in segB (~490.7s, sticker near (187, 498))
 YuvFrame? anchorFrame = allFrames.FirstOrDefault(f => f.SegmentName == "segB_open_and_censor" && f.PtsSeconds >= 490.68);
 if (anchorFrame is null)
 {
@@ -85,6 +98,53 @@ YuvColorizer.SaveStretchedRgb(Path.Combine(outDir, "map_sr_rgb.png"), drizResult
 
 float maxDrizW = drizResult.DrizzleWeight.Max();
 PngWriter.SaveGrayscaleNormalized(Path.Combine(outDir, "drizzle_weights.png"), drizResult.Width, drizResult.Height, drizResult.DrizzleWeight, 0.0f, Math.Max(maxDrizW, 1e-4f));
+
+// Step 4: Orthogonal rectification + PetscopWide forward-model matching
+var ortho = OrthoRectifier.Estimate(mapSrY, drizResult.Cb, drizResult.Cr, drizResult.Width, drizResult.Height);
+float[] orthoY = ortho.RectifyPlane(mapSrY);
+float[] orthoCb = ortho.RectifyPlane(drizResult.Cb);
+float[] orthoCr = ortho.RectifyPlane(drizResult.Cr);
+Console.WriteLine($"OrthoRectifier estimated ribbon slopeV={ortho.SlopeV:F4} ({MathF.Atan(ortho.SlopeV) * 180 / MathF.PI:F2} deg), text slopeH={ortho.SlopeH:F4} ({MathF.Atan(ortho.SlopeH) * 180 / MathF.PI:F2} deg)");
+YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "ortho_map_sr_Y.png"), ortho.Width, ortho.Height, orthoY);
+YuvColorizer.SaveStretchedRgb(Path.Combine(outDir, "ortho_map_sr_rgb.png"), ortho.Width, ortho.Height, orthoY, orthoCb, orthoCr);
+
+IReadOnlyList<string> candidates = CandidateGenerator.Generate(wordlistPath);
+Console.WriteLine($"Running PetscopWide forward-model search over {candidates.Count} width-filtered candidates...");
+var matcher = new LineMatcher();
+(LineSearchResult l1Res, LineSearchResult l2Res) = matcher.Search(orthoY, ortho.Width, ortho.Height, candidates, topK: 10);
+
+Console.WriteLine($"Line 1 (mean={l1Res.MeanScore:F4}, std={l1Res.StdScore:F4}, topZ={l1Res.TopZScore:F2}):");
+foreach (var c in l1Res.TopCandidates.Take(8))
+{
+    Console.WriteLine($"  {c.Score:F4}  \"{c.Text}\"");
+}
+
+Console.WriteLine($"Line 2 (mean={l2Res.MeanScore:F4}, std={l2Res.StdScore:F4}, topZ={l2Res.TopZScore:F2}):");
+foreach (var c in l2Res.TopCandidates.Take(8))
+{
+    Console.WriteLine($"  {c.Score:F4}  \"{c.Text}\"");
+}
+
+// Stage 2: Frame-space verification on top 3x3 pairs + 2 length-matched decoy pairs
+var verifyPairs = new List<(string Line1, string Line2, bool IsDecoy)>();
+foreach (var a in l1Res.TopCandidates.Take(3))
+{
+    foreach (var b in l2Res.TopCandidates.Take(3))
+    {
+        verifyPairs.Add((a.Text, b.Text, false));
+    }
+}
+verifyPairs.Add(("zzzzzzzzzz", "xxxxxxxxxx", true));
+verifyPairs.Add(("iiiiiiiiii", "llllllllll", true));
+
+var verifier = new FrameSpaceVerifier();
+IReadOnlyList<FrameVerifiedMatch> verified = verifier.VerifyPairs(verifyPairs, orthoY, ortho, weighted, template, rectifier, solver);
+Console.WriteLine("Stage 2 raw-frame observation-space verification (top pairs vs decoys):");
+foreach (var v in verified)
+{
+    string tag = v.IsDecoy ? "[DECOY]" : "       ";
+    Console.WriteLine($"  {tag} NCC={v.FrameSpaceNcc:F4}, RMSE={v.FrameSpaceRmse:F4} | \"{v.Line1}\" / \"{v.Line2}\"");
+}
 
 Console.WriteLine($"Saved outputs to {outDir}");
 return 0;

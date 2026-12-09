@@ -5,6 +5,7 @@
     <ProjectReference Include="..\Sticker.Video\Sticker.Video.csproj" />
     <ProjectReference Include="..\Sticker.Geometry\Sticker.Geometry.csproj" />
     <ProjectReference Include="..\Sticker.Reconstruction\Sticker.Reconstruction.csproj" />
+    <ProjectReference Include="..\Sticker.ForwardModel\Sticker.ForwardModel.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
