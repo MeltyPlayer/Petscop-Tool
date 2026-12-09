@@ -11,6 +11,7 @@ string outDir = Path.Combine(repoRoot, "PetscopSticker", "out");
 string? wordlistPath = null;
 bool useScene3D = false;
 bool useNnTexel = false;
+float supersample = 4.0f;
 
 int positional = 0;
 for (int i = 0; i < args.Length; i++)
@@ -26,6 +27,11 @@ for (int i = 0; i < args.Length; i++)
     else if (args[i] == "--nn-texel")
     {
         useNnTexel = true;
+    }
+    else if (args[i] == "--supersample" && i + 1 < args.Length &&
+             float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float ss))
+    {
+        supersample = Math.Clamp(ss, 2.0f, 12.0f);
     }
     else if (!args[i].StartsWith("--"))
     {
@@ -105,7 +111,7 @@ if (weighted.Count < 5)
     return 1;
 }
 
-var rectifier = new AspectRectifier(template, supersample: 4.0f);
+var rectifier = new AspectRectifier(template, supersample: supersample);
 var drizzle = new DrizzleReconstructor();
 Console.WriteLine($"Running Drizzle on rectified {rectifier.HrWidth}x{rectifier.HrHeight} grid...");
 ReconstructionResult drizResult = drizzle.Reconstruct(weighted, template, rectifier, out float[] avgPullY);
@@ -136,7 +142,7 @@ if (useNnTexel)
 {
     Console.WriteLine("Sweeping discrete nearest-neighbor texel lattices via held-out CV...");
     var nnSolver = new NearestNeighborTexelSolver(solver);
-    TexelReconstructionResult nnRes = nnSolver.SweepAndSolve(weighted, template, rectifier, ortho);
+    TexelReconstructionResult nnRes = nnSolver.SweepAndSolve(weighted, template, rectifier, ortho, ovalWorldWidthHr: 86.0f * supersample, ovalWorldHeightHr: 61.0f * supersample);
     var cfg = nnRes.Config;
     Console.WriteLine($"  Best discrete NN lattice: texGrid={cfg.TexWidth}x{cfg.TexHeight}, ovalTex~={cfg.OvalTexWidth}x{cfg.OvalTexHeight}, pitch=({cfg.PitchX:F2},{cfg.PitchY:F2}), phase=({cfg.PhaseX:F2},{cfg.PhaseY:F2})");
     Console.WriteLine($"  Train RMSE={nnRes.TrainRmse:F5}, HeldOut RMSE={nnRes.HeldOutRmse:F5}, HeldOut NCC={nnRes.HeldOutNcc:F4}");

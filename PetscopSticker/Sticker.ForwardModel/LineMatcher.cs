@@ -243,9 +243,10 @@ public sealed class LineMatcher
         float cyRoi = roiH * 0.5f;
         float cxRoi = roiW * 0.5f;
 
-        float[] scales = [1.9f, 2.2f, 2.5f, 2.8f, 3.1f];
-        float[] dys = [-3.0f, 0.0f, 3.0f];
-        float[] dxs = [-10.0f, -4.0f, 2.0f, 8.0f];
+        float resScale = MathF.Max(roiW / 344.0f, 0.5f);
+        float[] scales = [1.9f * resScale, 2.2f * resScale, 2.5f * resScale, 2.8f * resScale, 3.1f * resScale];
+        float[] dys = [-3.0f * resScale, 0.0f, 3.0f * resScale];
+        float[] dxs = [-10.0f * resScale, -4.0f * resScale, 2.0f * resScale, 8.0f * resScale];
 
         foreach (float s in scales)
         {

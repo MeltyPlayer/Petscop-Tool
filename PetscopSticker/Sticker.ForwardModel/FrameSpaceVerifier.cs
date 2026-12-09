@@ -53,7 +53,7 @@ public sealed class FrameSpaceVerifier
         }
 
         var lineMatcher = new LineMatcher();
-        float fontScale = Math.Clamp(oval.RadiusY * 0.026f, 2.0f, 3.0f);
+        float fontScale = Math.Max(oval.RadiusY * 0.026f, 1.5f);
         float y1Top = oval.CenterY - oval.RadiusY * 0.42f;
         float y2Top = oval.CenterY + oval.RadiusY * 0.18f;
 
