@@ -11,3 +11,4 @@ public sealed record AlignedFrame(
     float ResidualRmse,
     float InlierFraction,
     float Weight);
+
