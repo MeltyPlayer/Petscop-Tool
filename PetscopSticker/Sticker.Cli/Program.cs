@@ -12,6 +12,10 @@ string? wordlistPath = null;
 bool useScene3D = false;
 bool useNnTexel = false;
 float supersample = 4.0f;
+float sigmaH = CalibratedConstants.HorizontalPsfSigma;
+float sigmaV = CalibratedConstants.VerticalBleedSigma;
+float tvLambda = 0.020f;
+int mapIters = 90;
 
 int positional = 0;
 for (int i = 0; i < args.Length; i++)
@@ -32,6 +36,26 @@ for (int i = 0; i < args.Length; i++)
              float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float ss))
     {
         supersample = Math.Clamp(ss, 2.0f, 12.0f);
+    }
+    else if (args[i] == "--sigma-h" && i + 1 < args.Length &&
+             float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float shVal))
+    {
+        sigmaH = Math.Clamp(shVal, 0.2f, 3.5f);
+    }
+    else if (args[i] == "--sigma-v" && i + 1 < args.Length &&
+             float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float svVal))
+    {
+        sigmaV = Math.Clamp(svVal, 0.0f, 2.0f);
+    }
+    else if (args[i] == "--tv" && i + 1 < args.Length &&
+             float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float tvVal))
+    {
+        tvLambda = Math.Clamp(tvVal, 0.0f, 0.1f);
+    }
+    else if (args[i] == "--iters" && i + 1 < args.Length &&
+             int.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out int itVal))
+    {
+        mapIters = Math.Clamp(itVal, 10, 600);
     }
     else if (!args[i].StartsWith("--"))
     {
@@ -116,9 +140,9 @@ var drizzle = new DrizzleReconstructor();
 Console.WriteLine($"Running Drizzle on rectified {rectifier.HrWidth}x{rectifier.HrHeight} grid...");
 ReconstructionResult drizResult = drizzle.Reconstruct(weighted, template, rectifier, out float[] avgPullY);
 
-Console.WriteLine("Running physically ordered sensor-space MAP-SR (Adam, 90 iterations)...");
-var solver = new MapSuperResolver();
-float[] mapSrY = solver.Solve(weighted, template, rectifier, avgPullY, iterations: 90, tvLambda: 0.020f);
+Console.WriteLine($"Running physically ordered sensor-space MAP-SR (Adam, {mapIters} iterations, sigmaH={sigmaH:F2}, sigmaV={sigmaV:F2}, tv={tvLambda:F4})...");
+var solver = new MapSuperResolver(sigmaH, sigmaV);
+float[] mapSrY = solver.Solve(weighted, template, rectifier, avgPullY, iterations: mapIters, tvLambda: tvLambda);
 
 YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "avg_pull_Y.png"), drizResult.Width, drizResult.Height, avgPullY);
 YuvColorizer.SaveStretchedGray(Path.Combine(outDir, "drizzle_Y.png"), drizResult.Width, drizResult.Height, drizResult.DrizzleY);
